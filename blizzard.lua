@@ -1,4 +1,4 @@
--- Starryz TRD Rhelna - V7
+-- Starryz TRD Rhelna - V8
 -- Total Roblox Drama - Combined Vote Logger, Statue ESP & Bag ESP GUI
 -- Votes: workspace.Chart.ChartGui.Store.Players.<Username>.Votes.<1..13>.Value (voter from .char)
 -- Statue ESP: workspace.MainMap > [any descendant] > StatueScript
@@ -20,6 +20,9 @@ local INTRO_MUSIC = "9044550908"
 
 -- The donut cursor. Players can turn it on or off in Settings too.
 local CURSOR = true
+
+-- Emulator keys: on = your keyboard, show = keys on the screen. Also in Settings.
+local Keys = { on = true, show = false }
 
 -- Where shared outfits are sent. You can switch to your own ntfy server if this gets popular.
 local SHARE_SERVER = "https://ntfy.sh"
@@ -48,7 +51,7 @@ end
 local guiParent = getGuiParent()
 
 -- Clean up previous instances
-for _, name in ipairs({ "TRDVoteLoggerGui", "TRDStatueTracerGui", "TRDStatueHighlightGui", "TRDStatueESPGui", "TRDCombinedGui", "TRDIntroGui", "TRDCursorGui" }) do
+for _, name in ipairs({ "TRDVoteLoggerGui", "TRDStatueTracerGui", "TRDStatueHighlightGui", "TRDStatueESPGui", "TRDCombinedGui", "TRDIntroGui", "TRDCursorGui", "TRDKeysGui" }) do
 	local old = guiParent:FindFirstChild(name)
 	if old then
 		old:Destroy()
@@ -3839,7 +3842,7 @@ do
 	end
 
 	-- Remembers if the intro should play the next time you run the script
-	local IntroBtn = makeButton("", UDim2.new(0, 8, 0, 66), UDim2.new(1 / 3, -8, 0, 34))
+	local IntroBtn = makeButton("", UDim2.new(0, 8, 0, 66), UDim2.new(1 / 4, -7, 0, 34))
 	local function showIntroSetting()
 		IntroBtn.Text = INTRO and "Intro: ON" or "Intro: OFF"
 	end
@@ -3851,7 +3854,7 @@ do
 		saved(INTRO and "Intro will play every time" or "Intro is off from now on")
 	end)
 
-	local ShareBtn = makeButton("", UDim2.new(1 / 3, 4, 0, 66), UDim2.new(1 / 3, -8, 0, 34))
+	local ShareBtn = makeButton("", UDim2.new(1 / 4, 5, 0, 66), UDim2.new(1 / 4, -7, 0, 34))
 	local function showShareSetting()
 		ShareBtn.Text = Share.on and "Share: ON" or "Share: OFF"
 		Share.showCount()
@@ -3872,7 +3875,7 @@ do
 		end
 	end)
 
-	local CursorBtn = makeButton("", UDim2.new(2 / 3, 0, 0, 66), UDim2.new(1 / 3, -8, 0, 34))
+	local CursorBtn = makeButton("", UDim2.new(2 / 4, 2, 0, 66), UDim2.new(1 / 4, -7, 0, 34))
 	local function showCursorSetting()
 		CursorBtn.Text = CURSOR and "Cursor: ON" or "Cursor: OFF"
 	end
@@ -3882,6 +3885,20 @@ do
 		settings.cursor = CURSOR
 		showCursorSetting()
 		saved(CURSOR and "Donut cursor is on" or "Normal cursor")
+	end)
+
+	local KeysBtn = makeButton("Emulator Keys", UDim2.new(3 / 4, -1, 0, 66), UDim2.new(1 / 4, -7, 0, 34))
+	Keys.color = BASE[3]
+	Keys.save = function()
+		settings.keys, settings.keysOnScreen = Keys.on, Keys.show
+		saved("Emulator keys changed")
+	end
+	KeysBtn.MouseButton1Click:Connect(function()
+		if Keys.open then
+			Keys.open(true)
+		else
+			Status.Text = "Emulator keys don't work in this executor"
+		end
 	end)
 
 	local Input = Instance.new("TextBox")
@@ -4021,6 +4038,10 @@ do
 				CURSOR = data.cursor == true
 				settings.cursor = CURSOR
 				showCursorSetting()
+			end
+			if data.keys ~= nil then
+				Keys.on, Keys.show = data.keys == true, data.keysOnScreen == true
+				settings.keys, settings.keysOnScreen = Keys.on, Keys.show
 			end
 			-- The old Default theme is now Starry
 			setTheme(data.theme == "Default" and "Starry" or data.theme)
@@ -4385,6 +4406,515 @@ do
 			return getcustomasset(fileName)
 		end)
 		return ok and image or nil
+	end
+end
+
+-- ========================
+-- EMULATOR KEYS: Roblox thinks an emulator is a phone, so it can ignore your keyboard.
+-- This makes the keys work anyway. Keys that already work are left alone.
+-- ========================
+local function addKeys()
+	local GuiService = game:GetService("GuiService")
+	local PromptService = game:GetService("ProximityPromptService")
+	local K = Enum.KeyCode
+	local WHITE, ICING = Color3.fromRGB(255, 255, 255), Color3.fromRGB(212, 234, 255)
+
+	local WALK = {
+		[K.W] = Vector3.new(0, 0, -1), [K.Up] = Vector3.new(0, 0, -1),
+		[K.S] = Vector3.new(0, 0, 1), [K.Down] = Vector3.new(0, 0, 1),
+		[K.A] = Vector3.new(-1, 0, 0), [K.D] = Vector3.new(1, 0, 0),
+	}
+	local NUMBERS = { [K.One] = 1, [K.Two] = 2, [K.Three] = 3, [K.Four] = 4, [K.Five] = 5, [K.Six] = 6, [K.Seven] = 7, [K.Eight] = 8, [K.Nine] = 9 }
+
+	local clock = 0
+	local held, screenKeys, ignoreUntil = {}, {}, {}
+	local buttons = {}
+	local showTest = function(_) end
+
+	-- Only emulators, phones and tablets need this. A normal PC is left alone.
+	local function helping()
+		return (Keys.on and UserInputService.TouchEnabled) or Keys.show
+	end
+	local function busy()
+		return GuiService.MenuIsOpen or UserInputService:GetFocusedTextBox() ~= nil
+	end
+	local function body()
+		local character = LocalPlayer.Character
+		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+		if humanoid and humanoid.Health > 0 then
+			return humanoid, character:FindFirstChild("HumanoidRootPart")
+		end
+		return nil, nil
+	end
+
+	-- ---- Shift lock ----
+
+	local locked, lockedHumanoid, oldOffset, oldRotate = false, nil, nil, true
+
+	local function release()
+		if lockedHumanoid then
+			lockedHumanoid.CameraOffset = oldOffset
+			lockedHumanoid.AutoRotate = oldRotate
+			lockedHumanoid = nil
+		end
+	end
+
+	-- ---- Buttons in the game that say "press E" ----
+
+	local prompts, answered, holding = {}, {}, {}
+	connect(PromptService.PromptShown, function(prompt)
+		prompts[prompt] = true
+	end)
+	connect(PromptService.PromptHidden, function(prompt)
+		prompts[prompt] = nil
+	end)
+	connect(PromptService.PromptButtonHoldBegan, function(prompt)
+		answered[prompt] = clock
+	end)
+	connect(PromptService.PromptTriggered, function(prompt)
+		answered[prompt] = clock
+	end)
+
+	local function usePrompts(code)
+		for prompt in pairs(prompts) do
+			if prompt.KeyboardKeyCode == code and prompt.Enabled then
+				local pressedAt = clock
+				-- Give Roblox a moment to do it by itself first
+				task.delay(0.1, function()
+					local done = answered[prompt] and answered[prompt] >= pressedAt
+					if done or not prompts[prompt] or not (held[code] or prompt.HoldDuration == 0) then
+						return
+					end
+					prompt:InputHoldBegin()
+					if held[code] then
+						holding[code] = prompt
+					else
+						prompt:InputHoldEnd()
+					end
+				end)
+			end
+		end
+	end
+
+	-- ---- Tools on 1 to 9 ----
+
+	local slots = {}
+	local function useTool(number)
+		local character, bag = LocalPlayer.Character, LocalPlayer:FindFirstChildOfClass("Backpack")
+		local humanoid = body()
+		if not humanoid or not bag then
+			return
+		end
+		for index = #slots, 1, -1 do
+			if slots[index].Parent ~= bag and slots[index].Parent ~= character then
+				table.remove(slots, index)
+			end
+		end
+		for _, place in ipairs({ character, bag }) do
+			for _, tool in ipairs(place:GetChildren()) do
+				if tool:IsA("Tool") and not table.find(slots, tool) then
+					table.insert(slots, tool)
+				end
+			end
+		end
+		local tool, before = slots[number], character:FindFirstChildOfClass("Tool")
+		if not tool then
+			return
+		end
+		task.delay(0.12, function()
+			if character:FindFirstChildOfClass("Tool") ~= before then
+				return -- Roblox already did it
+			end
+			if before == tool then
+				humanoid:UnequipTools()
+			else
+				humanoid:EquipTool(tool)
+			end
+		end)
+	end
+
+	-- ---- Pressing and letting go ----
+
+	local function light(code)
+		local button = buttons[code]
+		if button then
+			local on = held[code] or code == K.LeftShift and locked
+			button.BackgroundColor3 = on and Color3.fromRGB(124, 92, 255) or Color3.fromRGB(24, 20, 56)
+			button.TextColor3 = on and WHITE or ICING
+		end
+	end
+
+	local function press(code)
+		if held[code] then
+			return
+		end
+		held[code] = true
+		showTest(code)
+		if helping() and not busy() then
+			if code == K.LeftShift or code == K.RightShift then
+				locked = not locked
+				light(K.LeftShift)
+			elseif NUMBERS[code] then
+				useTool(NUMBERS[code])
+			end
+			usePrompts(code)
+		end
+		light(code)
+	end
+
+	local function letGo(code)
+		if not held[code] then
+			return
+		end
+		held[code] = nil
+		if holding[code] then
+			holding[code]:InputHoldEnd()
+			holding[code] = nil
+		end
+		light(code)
+	end
+
+	local function letGoAll()
+		for code in pairs(table.clone(held)) do
+			letGo(code)
+		end
+		table.clear(screenKeys)
+	end
+
+	connect(UserInputService.InputBegan, function(input)
+		if input.UserInputType ~= Enum.UserInputType.Keyboard then
+			return
+		end
+		local code = input.KeyCode
+		-- Clicks on the on-screen keys are already counted
+		if screenKeys[code] or clock < (ignoreUntil[code] or 0) or UserInputService:GetFocusedTextBox() then
+			return
+		end
+		press(code)
+	end)
+	connect(UserInputService.InputEnded, function(input)
+		if input.UserInputType == Enum.UserInputType.Keyboard and not screenKeys[input.KeyCode] then
+			letGo(input.KeyCode)
+		end
+	end)
+	connect(UserInputService.WindowFocusReleased, letGoAll)
+	connect(UserInputService.TextBoxFocused, letGoAll)
+
+	-- ---- Walking and looking, every frame ----
+
+	-- A new name every time, so an old copy can never switch off the new one
+	local name = "TRDKeys" .. math.random(1, 1000000000)
+	local gui = Instance.new("ScreenGui")
+	gui.Name = "TRDKeysGui"
+	gui.ResetOnSpawn = false
+	gui.DisplayOrder = 500
+	gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+	gui.Enabled = false
+	gui.Parent = guiParent
+
+	Keys.stop = function()
+		RunService:UnbindFromRenderStep(name .. "Walk")
+		RunService:UnbindFromRenderStep(name .. "Look")
+		release()
+		gui:Destroy()
+	end
+	ScreenGui.Destroying:Connect(Keys.stop)
+
+	local robloxWalks, walkTime, walking = true, 0, false
+
+	-- Right after Roblox's own controls, so ours count
+	RunService:BindToRenderStep(name .. "Walk", Enum.RenderPriority.Input.Value + 1, function(delta)
+		clock += delta
+		local humanoid = body()
+		local direction = Vector3.new()
+		if humanoid and helping() and not busy() then
+			for code, way in pairs(WALK) do
+				if held[code] then
+					direction += way
+				end
+			end
+			if held[K.Space] then
+				humanoid.Jump = true
+			end
+		end
+
+		if direction.Magnitude > 0 then
+			walkTime += delta
+			-- The first time, wait and see if Roblox already walks by itself
+			if robloxWalks and walkTime > 0.12 and humanoid.MoveDirection.Magnitude < 0.05 then
+				robloxWalks = false
+			end
+			if not robloxWalks then
+				walking = true
+				LocalPlayer:Move(direction, true)
+			end
+		else
+			walkTime = 0
+			if walking then
+				walking = false
+				LocalPlayer:Move(Vector3.new(), true)
+			end
+		end
+	end)
+
+	local lastTurn = 0
+	RunService:BindToRenderStep(name .. "Look", Enum.RenderPriority.Camera.Value + 1, function(delta)
+		local camera = Workspace.CurrentCamera
+		local humanoid, root = body()
+		if not camera then
+			return
+		end
+
+		-- Left and right arrows turn the camera, unless it's already turning
+		local look = camera.CFrame.LookVector
+		local turn = math.atan2(-look.X, -look.Z)
+		local way = (held[K.Left] and 1 or 0) - (held[K.Right] and 1 or 0)
+		if way ~= 0 and helping() and not busy() and camera.CameraType == Enum.CameraType.Custom and math.abs(turn - lastTurn) < 0.002 then
+			local center = CFrame.new(camera.Focus.Position)
+			camera.CFrame = center * CFrame.Angles(0, way * delta * 2, 0) * center:Inverse() * camera.CFrame
+			look = camera.CFrame.LookVector
+			turn = math.atan2(-look.X, -look.Z)
+		end
+		lastTurn = turn
+
+		-- Shift lock: you always face where the camera looks. Roblox's own one goes first.
+		local want = locked and helping() and humanoid and root and UserInputService.MouseBehavior ~= Enum.MouseBehavior.LockCenter
+		if lockedHumanoid and (not want or lockedHumanoid ~= humanoid) then
+			release()
+		end
+		if want then
+			if not lockedHumanoid then
+				lockedHumanoid, oldOffset, oldRotate = humanoid, humanoid.CameraOffset, humanoid.AutoRotate
+			end
+			local firstPerson = (camera.Focus.Position - camera.CFrame.Position).Magnitude < 1
+			humanoid.CameraOffset = firstPerson and oldOffset or oldOffset + Vector3.new(1.75, 0, 0)
+			humanoid.AutoRotate = false
+			if not humanoid.Sit and not root.Anchored then
+				root.CFrame = CFrame.new(root.Position) * CFrame.Angles(0, turn, 0)
+			end
+		end
+	end)
+
+	-- ---- Keys on the screen, for emulators that don't pass your keyboard on ----
+
+	local Pad = Instance.new("Frame")
+	Pad.AnchorPoint = Vector2.new(0, 1)
+	Pad.Position = UDim2.new(0, 14, 1, -14)
+	Pad.Size = UDim2.new(0, 192, 0, 168)
+	Pad.BackgroundColor3 = Color3.fromRGB(12, 10, 34)
+	Pad.BackgroundTransparency = 0.45
+	Pad.BorderSizePixel = 0
+	Pad.Active = true
+	Pad.Parent = gui
+	addCorner(Pad, 14)
+	local padLine = Instance.new("UIStroke")
+	padLine.Color = Color3.fromRGB(124, 92, 255)
+	padLine.Thickness = 1.5
+	padLine.Parent = Pad
+
+	local Handle = Instance.new("TextLabel")
+	Handle.Size = UDim2.new(1, 0, 0, 24)
+	Handle.BackgroundTransparency = 1
+	Handle.Text = "Hold here to move"
+	Handle.TextColor3 = ICING
+	Handle.TextTransparency = 0.35
+	Handle.TextSize = 11
+	Handle.Font = Enum.Font.GothamMedium
+	Handle.Active = true
+	Handle.Parent = Pad
+
+	-- Sends a real key press if the executor can, so everything in the game notices it
+	local function sendKey(code, down)
+		pcall(function()
+			game:GetService("VirtualInputManager"):SendKeyEvent(down, code, false, game)
+		end)
+	end
+
+	local function isClick(input)
+		return input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch
+	end
+
+	local function addButton(code, text, x, y, wide)
+		local button = Instance.new("TextButton")
+		button.Name = code.Name
+		button.Position = UDim2.new(0, x, 0, y)
+		button.Size = UDim2.new(0, wide, 0, 42)
+		button.BackgroundTransparency = 0.1
+		button.BorderSizePixel = 0
+		button.AutoButtonColor = false
+		button.Text = text
+		button.TextSize = 15
+		button.Font = Enum.Font.GothamBold
+		button.Parent = Pad
+		addCorner(button, 9)
+		local line = Instance.new("UIStroke")
+		line.Color = ICING
+		line.Transparency = 0.65
+		line.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+		line.Parent = button
+		buttons[code] = button
+		light(code)
+
+		button.InputBegan:Connect(function(input)
+			if isClick(input) and not screenKeys[code] then
+				screenKeys[code] = input
+				press(code)
+				sendKey(code, true)
+			end
+		end)
+	end
+	for index, key in ipairs({ { K.Q, "Q" }, { K.W, "W" }, { K.E, "E" }, { K.R, "R" }, { K.A, "A" }, { K.S, "S" }, { K.D, "D" }, { K.F, "F" } }) do
+		addButton(key[1], key[2], 8 + (index - 1) % 4 * 45, 26 + math.floor((index - 1) / 4) * 45, 41)
+	end
+	addButton(K.LeftShift, "Shift", 8, 116, 86)
+	addButton(K.Space, "Jump", 98, 116, 86)
+
+	-- Letting go counts anywhere, even if your finger slid off the key
+	local dragInput, dragFrom, padFrom
+	connect(UserInputService.InputEnded, function(input)
+		if not isClick(input) then
+			return
+		end
+		for code, by in pairs(table.clone(screenKeys)) do
+			if by == input or by.UserInputType == Enum.UserInputType.MouseButton1 and input.UserInputType == Enum.UserInputType.MouseButton1 then
+				ignoreUntil[code] = clock + 0.3
+				screenKeys[code] = nil
+				sendKey(code, false)
+				letGo(code)
+			end
+		end
+		if dragInput and (input == dragInput or input.UserInputType == Enum.UserInputType.MouseButton1) then
+			dragInput = nil
+		end
+	end)
+	Handle.InputBegan:Connect(function(input)
+		if isClick(input) then
+			dragInput, dragFrom, padFrom = input, input.Position, Pad.Position
+		end
+	end)
+	connect(UserInputService.InputChanged, function(input)
+		if dragInput and (input == dragInput or dragInput.UserInputType == Enum.UserInputType.MouseButton1 and input.UserInputType == Enum.UserInputType.MouseMovement) then
+			local moved, space, size = input.Position - dragFrom, gui.AbsoluteSize, Pad.AbsoluteSize
+			Pad.Position = UDim2.new(
+				0, math.clamp(padFrom.X.Offset + moved.X, 0, math.max(space.X - size.X, 0)),
+				1, math.clamp(padFrom.Y.Offset + moved.Y, math.min(size.Y - space.Y, 0), 0)
+			)
+		end
+	end)
+
+	-- ---- The page in Settings ----
+
+	local Panel = Instance.new("Frame")
+	Panel.Name = "KeysPanel"
+	Panel.Size = UDim2.new(1, 0, 1, 0)
+	Panel.BackgroundTransparency = 1
+	Panel.BorderSizePixel = 0
+	Panel.Visible = false
+	Panel.Parent = SettingsPage
+
+	local function addText(text, y, height, size, font)
+		local label = Instance.new("TextLabel")
+		label.Position = UDim2.new(0, 10, 0, y)
+		label.Size = UDim2.new(1, -20, 0, height)
+		label.BackgroundTransparency = 1
+		label.Text = text
+		label.TextColor3 = Color3.fromRGB(240, 244, 255)
+		label.TextSize = size
+		label.Font = font
+		label.TextWrapped = true
+		label.TextXAlignment = Enum.TextXAlignment.Left
+		label.Parent = Panel
+		return label
+	end
+	local function addPanelButton(text, position, size)
+		local button = Instance.new("TextButton")
+		button.Position = position
+		button.Size = size
+		button.BackgroundColor3 = Keys.color
+		button.BorderSizePixel = 0
+		button.Text = text
+		button.TextColor3 = Color3.fromRGB(240, 244, 255)
+		button.TextSize = 11
+		button.Font = Enum.Font.GothamBold
+		button.Parent = Panel
+		addCorner(button, 6)
+		return button
+	end
+
+	local Title = addText("Emulator Keys", 0, 26, 15, Enum.Font.GothamBold)
+	Title.Position = UDim2.new(0, 84, 0, 0)
+	local BackBtn = addPanelButton("< Back", UDim2.new(0, 8, 0, 0), UDim2.new(0, 66, 0, 26))
+	local KeyboardBtn = addPanelButton("", UDim2.new(0, 8, 0, 34), UDim2.new(0.5, -12, 0, 34))
+	local ScreenBtn = addPanelButton("", UDim2.new(0.5, 4, 0, 34), UDim2.new(0.5, -12, 0, 34))
+	local Test = addText("Press any key to test it", 76, 40, 16, Enum.Font.GothamBold)
+	Test.TextXAlignment = Enum.TextXAlignment.Center
+	addText("W A S D or arrows: walk and turn\nSpace: jump\nShift: shift lock on and off\nE, F and more: use things in the game\n1 to 9: your tools", 118, 80, 12, Enum.Font.Gotham)
+	local Help = addText("", 204, 60, 11, Enum.Font.Gotham)
+	Help.TextColor3 = Color3.fromRGB(196, 202, 222)
+	Help.TextYAlignment = Enum.TextYAlignment.Top
+
+	local NAMES = { [K.LeftShift] = "Shift", [K.RightShift] = "Shift", [K.One] = "1", [K.Two] = "2", [K.Three] = "3", [K.Four] = "4", [K.Five] = "5", [K.Six] = "6", [K.Seven] = "7", [K.Eight] = "8", [K.Nine] = "9" }
+	showTest = function(code)
+		if code.Name == "Unknown" then
+			Test.Text = "A key came in, but Roblox doesn't know it"
+		else
+			Test.Text = (NAMES[code] or code.Name) .. " works!"
+		end
+	end
+
+	local function show()
+		KeyboardBtn.Text = Keys.on and "My keyboard: ON" or "My keyboard: OFF"
+		ScreenBtn.Text = Keys.show and "Keys on screen: ON" or "Keys on screen: OFF"
+		gui.Enabled = Keys.show
+		Help.Text = UserInputService.TouchEnabled
+			and "Nothing happens when you press a key? Your emulator is keeping it. Turn off its key mapping (game controls), then try again. Or turn on Keys on screen and click those."
+			or "You're on a normal PC, so your keys already work. This is for emulators and phones."
+		if not helping() then
+			locked = false
+			letGoAll()
+		end
+		light(K.LeftShift)
+	end
+	Keys.refresh = show
+	KeyboardBtn.MouseButton1Click:Connect(function()
+		Keys.on = not Keys.on
+		show()
+		Keys.save()
+	end)
+	ScreenBtn.MouseButton1Click:Connect(function()
+		Keys.show = not Keys.show
+		show()
+		Keys.save()
+	end)
+
+	Keys.open = function(open)
+		for _, object in ipairs(SettingsPage:GetChildren()) do
+			if object:IsA("GuiObject") then
+				object.Visible = (object == Panel) == open
+			end
+		end
+		Test.Text = "Press any key to test it"
+		show()
+	end
+	BackBtn.MouseButton1Click:Connect(function()
+		Keys.open(false)
+	end)
+	show()
+end
+
+do
+	local ok, problem = pcall(addKeys)
+	if not ok then
+		if Keys.stop then
+			pcall(Keys.stop)
+		end
+		for _, leftover in ipairs({ guiParent:FindFirstChild("TRDKeysGui") or false, SettingsPage:FindFirstChild("KeysPanel") or false }) do
+			if leftover then
+				leftover:Destroy()
+			end
+		end
+		Keys.open = nil
+		addLog("Emulator keys failed: " .. tostring(problem), Color3.fromRGB(255, 120, 120))
 	end
 end
 
@@ -5126,7 +5656,7 @@ iS5KRNJzFQkyTJgA6KQ4FZjEZgoAAAAAAAAAADQ5KoeHJ0QOnEVRj5NRHN9xyT5Iz5EZJ8mAAAAABoAA
 	local Version = make("TextLabel", TopBar, UDim2.new(0, 238, 0.5, -8), UDim2.new(0, 28, 0, 16))
 	Version.BackgroundColor3 = rgb(88, 101, 242)
 	Version.BackgroundTransparency = 0.25
-	Version.Text = "V7"
+	Version.Text = "V8"
 	Version.TextColor3 = WHITE
 	Version.TextSize = 11
 	Version.Font = Enum.Font.GothamBold
@@ -5244,7 +5774,7 @@ iS5KRNJzFQkyTJgA6KQ4FZjEZgoAAAAAAAAAADQ5KoeHJ0QOnEVRj5NRHN9xyT5Iz5EZJ8mAAAAABoAA
 
 	local function dressCard(button, iconName)
 		button.TextTransparency = 1
-		local left = 14
+		local left = 10
 		if iconName then
 			local badge = make("Frame", button, UDim2.new(0, 8, 0.5, -15), UDim2.new(0, 30, 0, 30), 2)
 			badge.BackgroundColor3 = rgb(88, 101, 242)
@@ -5265,7 +5795,7 @@ iS5KRNJzFQkyTJgA6KQ4FZjEZgoAAAAAAAAAADQ5KoeHJ0QOnEVRj5NRHN9xyT5Iz5EZJ8mAAAAABoAA
 			local name, state = button.Text:match("^(.-): (O[NF]+)$")
 			label.Text = name or button.Text
 			if state and not track then
-				track = make("Frame", button, UDim2.new(1, -46, 0.5, -9), UDim2.new(0, 34, 0, 18), 2)
+				track = make("Frame", button, UDim2.new(1, -42, 0.5, -9), UDim2.new(0, 34, 0, 18), 2)
 				track.BackgroundTransparency = 0
 				track.BackgroundColor3 = rgb(70, 74, 96)
 				addCorner(track, 9)

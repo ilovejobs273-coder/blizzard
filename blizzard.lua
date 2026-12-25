@@ -1,4 +1,4 @@
--- Starryz TRD Rhelna - V8
+-- Starryz TRD Rhelna - V9
 -- Total Roblox Drama - Combined Vote Logger, Statue ESP & Bag ESP GUI
 -- Votes: workspace.Chart.ChartGui.Store.Players.<Username>.Votes.<1..13>.Value (voter from .char)
 -- Statue ESP: workspace.MainMap > [any descendant] > StatueScript
@@ -4447,6 +4447,49 @@ local function addKeys()
 		return nil, nil
 	end
 
+	-- The phone camera always swings around behind you, which fights with the keys. So once you
+	-- use a key, only the arrows and dragging turn it. Players who never use a key keep it as is.
+	local keysUsed, facing, phoneCamera = false, nil, nil
+	local function pcCamera(on)
+		if on and not keysUsed and UserInputService.TouchEnabled then
+			keysUsed = true
+			-- Some executors can simply switch the camera. The code further down covers the others.
+			pcall(function()
+				local before = LocalPlayer.DevTouchCameraMode
+				LocalPlayer.DevTouchCameraMode = Enum.DevTouchCameraMovementMode.Classic
+				phoneCamera = before
+			end)
+		elseif not on then
+			keysUsed, facing = false, nil
+			if phoneCamera then
+				LocalPlayer.DevTouchCameraMode = phoneCamera
+				phoneCamera = nil
+			end
+		end
+	end
+	connect(LocalPlayer.CharacterAdded, function()
+		facing = nil
+	end)
+
+	-- Fingers that drag the camera: not on a button and not in the joystick corner
+	local dragging = {}
+	connect(UserInputService.InputBegan, function(input, used)
+		local kind = input.UserInputType
+		if kind == Enum.UserInputType.MouseButton2 then
+			dragging[input] = true
+		elseif kind == Enum.UserInputType.Touch and not used then
+			local camera = Workspace.CurrentCamera
+			local view = camera and camera.ViewportSize
+			dragging[input] = not (view and input.Position.X < view.X * 0.4 and input.Position.Y > view.Y * 0.33) or nil
+		end
+	end)
+	connect(UserInputService.InputEnded, function(input)
+		dragging[input] = nil
+		if input.UserInputType == Enum.UserInputType.MouseButton2 then
+			table.clear(dragging)
+		end
+	end)
+
 	-- ---- Shift lock ----
 
 	local locked, lockedHumanoid, oldOffset, oldRotate = false, nil, nil, true
@@ -4551,6 +4594,7 @@ local function addKeys()
 		held[code] = true
 		showTest(code)
 		if helping() and not busy() then
+			pcCamera(true)
 			if code == K.LeftShift or code == K.RightShift then
 				locked = not locked
 				light(K.LeftShift)
@@ -4616,6 +4660,7 @@ local function addKeys()
 		RunService:UnbindFromRenderStep(name .. "Walk")
 		RunService:UnbindFromRenderStep(name .. "Look")
 		release()
+		pcCamera(false)
 		gui:Destroy()
 	end
 	ScreenGui.Destroying:Connect(Keys.stop)
@@ -4657,7 +4702,11 @@ local function addKeys()
 		end
 	end)
 
-	local lastTurn = 0
+	-- The shortest way from one direction to another
+	local function between(from, to)
+		return (to - from + math.pi) % (math.pi * 2) - math.pi
+	end
+	local lastGiven, lastShown = nil, nil
 	RunService:BindToRenderStep(name .. "Look", Enum.RenderPriority.Camera.Value + 1, function(delta)
 		local camera = Workspace.CurrentCamera
 		local humanoid, root = body()
@@ -4665,17 +4714,36 @@ local function addKeys()
 			return
 		end
 
-		-- Left and right arrows turn the camera, unless it's already turning
+		-- given is where Roblox's camera wants to look, facing is where it should look
 		local look = camera.CFrame.LookVector
-		local turn = math.atan2(-look.X, -look.Z)
-		local way = (held[K.Left] and 1 or 0) - (held[K.Right] and 1 or 0)
-		if way ~= 0 and helping() and not busy() and camera.CameraType == Enum.CameraType.Custom and math.abs(turn - lastTurn) < 0.002 then
-			local center = CFrame.new(camera.Focus.Position)
-			camera.CFrame = center * CFrame.Angles(0, way * delta * 2, 0) * center:Inverse() * camera.CFrame
-			look = camera.CFrame.LookVector
-			turn = math.atan2(-look.X, -look.Z)
+		local given = math.atan2(-look.X, -look.Z)
+		local turn = given
+		if keysUsed and helping() and camera.CameraType == Enum.CameraType.Custom then
+			if facing and lastGiven then
+				-- Roblox's camera starts from our direction or from its own, whichever is closer
+				local change = between(lastShown, given)
+				if math.abs(between(lastGiven, given)) < math.abs(change) then
+					change = between(lastGiven, given)
+				end
+				if next(dragging) then
+					facing += change
+				end
+			else
+				facing = given
+			end
+			if not busy() then
+				facing += ((held[K.Left] and 1 or 0) - (held[K.Right] and 1 or 0)) * delta * 2
+			end
+			turn = facing
+			local missing = between(given, facing)
+			if math.abs(missing) > 0.0001 then
+				local center = CFrame.new(camera.Focus.Position)
+				camera.CFrame = center * CFrame.Angles(0, missing, 0) * center:Inverse() * camera.CFrame
+			end
+		else
+			facing = nil
 		end
-		lastTurn = turn
+		lastGiven, lastShown = given, turn
 
 		-- Shift lock: you always face where the camera looks. Roblox's own one goes first.
 		local want = locked and helping() and humanoid and root and UserInputService.MouseBehavior ~= Enum.MouseBehavior.LockCenter
@@ -4734,9 +4802,9 @@ local function addKeys()
 		return input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch
 	end
 
-	local function addButton(code, text, x, y, wide)
+	local function makeKey(name, text, x, y, wide)
 		local button = Instance.new("TextButton")
-		button.Name = code.Name
+		button.Name = name
 		button.Position = UDim2.new(0, x, 0, y)
 		button.Size = UDim2.new(0, wide, 0, 42)
 		button.BackgroundTransparency = 0.1
@@ -4752,6 +4820,11 @@ local function addKeys()
 		line.Transparency = 0.65
 		line.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 		line.Parent = button
+		return button
+	end
+
+	local function addButton(code, text, x, y, wide)
+		local button = makeKey(code.Name, text, x, y, wide)
 		buttons[code] = button
 		light(code)
 
@@ -4768,6 +4841,68 @@ local function addKeys()
 	end
 	addButton(K.LeftShift, "Shift", 8, 116, 86)
 	addButton(K.Space, "Jump", 98, 116, 86)
+
+	-- The longer part on the right: arrow keys and chat. It's lower, so it doesn't cover the menu.
+	local More = Instance.new("Frame")
+	More.Name = "More"
+	More.Position = UDim2.new(0, 190, 0, 65)
+	More.Size = UDim2.new(0, 145, 0, 103)
+	More.BackgroundColor3 = Pad.BackgroundColor3
+	More.BackgroundTransparency = Pad.BackgroundTransparency
+	More.BorderSizePixel = 0
+	More.Active = true
+	More.ZIndex = 0
+	More.Parent = Pad
+	addCorner(More, 14)
+	local moreLine = padLine:Clone()
+	moreLine.Parent = More
+
+	addButton(K.Up, "\u{2191}", 241, 71, 41)
+	addButton(K.Left, "\u{2190}", 196, 116, 41)
+	addButton(K.Down, "\u{2193}", 241, 116, 41)
+	addButton(K.Right, "\u{2192}", 286, 116, 41)
+	for _, code in ipairs({ K.Up, K.Left, K.Down, K.Right }) do
+		buttons[code].TextSize = 20
+	end
+
+	-- Opens the chat and puts you in the text box, so you can type right away
+	local function openChat()
+		pcall(function()
+			game:GetService("StarterGui"):SetCore("ChatActive", true)
+		end)
+		task.wait(0.15)
+		local box
+		pcall(function()
+			for _, object in ipairs(game:GetService("CoreGui").ExperienceChat:GetDescendants()) do
+				if object:IsA("TextBox") then
+					box = object
+					break
+				end
+			end
+		end)
+		if not box then
+			-- Older games keep their chat somewhere else
+			pcall(function()
+				for _, object in ipairs(LocalPlayer.PlayerGui.Chat:GetDescendants()) do
+					if object:IsA("TextBox") then
+						box = object
+						break
+					end
+				end
+			end)
+		end
+		if box then
+			box:CaptureFocus()
+		else
+			sendKey(K.Slash, true)
+			sendKey(K.Slash, false)
+		end
+	end
+	local ChatKey = makeKey("Chat", "Chat", 196, 71, 41)
+	ChatKey.TextSize = 12
+	ChatKey.TextColor3 = ICING
+	ChatKey.BackgroundColor3 = Color3.fromRGB(24, 20, 56)
+	ChatKey.MouseButton1Click:Connect(openChat)
 
 	-- Letting go counts anywhere, even if your finger slid off the key
 	local dragInput, dragFrom, padFrom
@@ -4794,7 +4929,7 @@ local function addKeys()
 	end)
 	connect(UserInputService.InputChanged, function(input)
 		if dragInput and (input == dragInput or dragInput.UserInputType == Enum.UserInputType.MouseButton1 and input.UserInputType == Enum.UserInputType.MouseMovement) then
-			local moved, space, size = input.Position - dragFrom, gui.AbsoluteSize, Pad.AbsoluteSize
+			local moved, space, size = input.Position - dragFrom, gui.AbsoluteSize, Pad.AbsoluteSize + Vector2.new(143, 0)
 			Pad.Position = UDim2.new(
 				0, math.clamp(padFrom.X.Offset + moved.X, 0, math.max(space.X - size.X, 0)),
 				1, math.clamp(padFrom.Y.Offset + moved.Y, math.min(size.Y - space.Y, 0), 0)
@@ -4848,7 +4983,7 @@ local function addKeys()
 	local ScreenBtn = addPanelButton("", UDim2.new(0.5, 4, 0, 34), UDim2.new(0.5, -12, 0, 34))
 	local Test = addText("Press any key to test it", 76, 40, 16, Enum.Font.GothamBold)
 	Test.TextXAlignment = Enum.TextXAlignment.Center
-	addText("W A S D or arrows: walk and turn\nSpace: jump\nShift: shift lock on and off\nE, F and more: use things in the game\n1 to 9: your tools", 118, 80, 12, Enum.Font.Gotham)
+	addText("W A S D: walk\nArrow keys: walk and turn the camera\nSpace: jump, Shift: shift lock on and off\nE, F and more: use things in the game\nChat: open the chat and type", 118, 80, 12, Enum.Font.Gotham)
 	local Help = addText("", 204, 60, 11, Enum.Font.Gotham)
 	Help.TextColor3 = Color3.fromRGB(196, 202, 222)
 	Help.TextYAlignment = Enum.TextYAlignment.Top
@@ -4871,6 +5006,7 @@ local function addKeys()
 			or "You're on a normal PC, so your keys already work. This is for emulators and phones."
 		if not helping() then
 			locked = false
+			pcCamera(false)
 			letGoAll()
 		end
 		light(K.LeftShift)
@@ -5656,7 +5792,7 @@ iS5KRNJzFQkyTJgA6KQ4FZjEZgoAAAAAAAAAADQ5KoeHJ0QOnEVRj5NRHN9xyT5Iz5EZJ8mAAAAABoAA
 	local Version = make("TextLabel", TopBar, UDim2.new(0, 238, 0.5, -8), UDim2.new(0, 28, 0, 16))
 	Version.BackgroundColor3 = rgb(88, 101, 242)
 	Version.BackgroundTransparency = 0.25
-	Version.Text = "V8"
+	Version.Text = "V9"
 	Version.TextColor3 = WHITE
 	Version.TextSize = 11
 	Version.Font = Enum.Font.GothamBold
